@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Circular Sale — Control de Stock</title>
+  <link rel="stylesheet" href="styles.css" />
+  <!-- SheetJS para importar/exportar CSV y Excel (.xlsx) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <div class="app-layout">
+    <!-- Barra lateral -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">CS</div>
+        <div>
+          <h1>Circular Sale</h1>
+          <span class="brand-sub">Control de Stock</span>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-view="dashboard">📊 Dashboard</button>
+        <button class="nav-btn" data-view="productos">📦 Productos</button>
+        <button class="nav-btn" data-view="movimientos">🔄 Movimientos</button>
+        <button class="nav-btn" data-view="reposicion">
+          🛒 Reposición
+          <span class="badge-nav" id="badge-reposicion">0</span>
+        </button>
+        <button class="nav-btn" data-view="proveedores">🏭 Proveedores</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="btn btn-primary w-full" id="btn-quick-mov">+ Registrar Movimiento</button>
+        <button class="btn btn-ghost w-full mt-2" id="btn-reset-demo">Restaurar datos demo</button>
+      </div>
+    </aside>
+
+    <!-- Contenido principal -->
+    <main class="main-content">
+      <header class="topbar">
+        <h2 id="view-title">Dashboard</h2>
+        <div class="topbar-actions">
+          <label class="btn btn-outline file-label">
+            📥 Importar CSV/Excel
+            <input type="file" id="input-import" accept=".csv,.xlsx,.xls" hidden />
+          </label>
+          <button class="btn btn-outline" id="btn-export-xlsx">📤 Exportar Excel</button>
+          <button class="btn btn-outline" id="btn-export-csv">📄 Exportar CSV</button>
+        </div>
+      </header>
+
+      <!-- VISTA: DASHBOARD -->
+      <section id="view-dashboard" class="view active">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-label">Valor total del inventario (costo)</span>
+            <strong class="kpi-value" id="kpi-valor-total">$0</strong>
+          </div>
+          <div class="kpi-card kpi-warning">
+            <span class="kpi-label">Stock bajo o agotado</span>
+            <strong class="kpi-value" id="kpi-stock-bajo">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Salidas / Ventas del mes</span>
+            <strong class="kpi-value" id="kpi-salidas-mes">0 u.</strong>
+          </div>
+          <div class="kpi-card kpi-muted">
+            <span class="kpi-label">Sin movimiento (+60 días)</span>
+            <strong class="kpi-value" id="kpi-sin-mov">0</strong>
+          </div>
+        </div>
+
+        <div class="grid-2 mt-4">
+          <div class="card">
+            <div class="card-header">
+              <h3>Alertas de stock crítico</h3>
+              <button class="btn-link" onclick="switchView('reposicion')">Ver reposición →</button>
+            </div>
+            <div class="table-wrap">
+              <table id="table-dash-criticos">
+                <thead>
+                  <tr>
+                    <th>Producto</th>
+                    <th>Stock</th>
+                    <th>Mínimo</th>
+                    <th>Estado</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>Últimos movimientos</h3>
+              <button class="btn-link" onclick="switchView('movimientos')">Ver historial →</button>
+            </div>
+            <div class="table-wrap">
+              <table id="table-dash-movs">
+                <thead>
+                  <tr>
+                    <th>Fecha</th>
+                    <th>Tipo</th>
+                    <th>Producto</th>
+                    <th>Cant.</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VISTA: PRODUCTOS -->
+      <section id="view-productos" class="view">
+        <div class="card">
+          <div class="toolbar">
+            <input type="text" id="search-producto" class="input" placeholder="Buscar por SKU, nombre o ubicación..." />
+            <select id="filter-categoria" class="input">
+              <option value="">Todas las categorías</option>
+            </select>
+            <select id="filter-estado" class="input">
+              <option value="">Todos los estados</option>
+              <option value="ok">Stock OK</option>
+              <option value="bajo">Stock Bajo</option>
+              <option value="agotado">Agotado</option>
+            </select>
+            <button class="btn btn-primary" id="btn-new-producto">+ Nuevo Producto</button>
+          </div>
+
+          <div class="table-wrap mt-3">
+            <table id="table-productos">
+              <thead>
+                <tr>
+                  <th>SKU</th>
+                  <th>Nombre</th>
+                  <th>Categoría</th>
+                  <th>Ubicación</th>
+                  <th>Costo</th>
+                  <th>Venta</th>
+                  <th>Stock</th>
+                  <th>Mín.</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VISTA: MOVIMIENTOS -->
+      <section id="view-movimientos" class="view">
+        <div class="card">
+          <div class="toolbar">
+            <select id="filter-mov-tipo" class="input">
+              <option value="">Todos los tipos</option>
+              <option value="entrada">Entrada (Compra/Prod.)</option>
+              <option value="salida">Salida (Venta)</option>
+              <option value="ajuste">Ajuste</option>
+              <option value="devolucion">Devolución</option>
+            </select>
+            <input type="text" id="search-mov" class="input" placeholder="Buscar producto, motivo o usuario..." />
+            <button class="btn btn-primary" onclick="openMovModal()">+ Registrar Movimiento</button>
+          </div>
+
+          <div class="table-wrap mt-3">
+            <table id="table-movimientos">
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Tipo</th>
+                  <th>Producto (SKU)</th>
+                  <th>Cantidad</th>
+                  <th>Motivo</th>
+                  <th>Usuario</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VISTA: REPOSICIÓN -->
+      <section id="view-reposicion" class="view">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Lista de reposición automática</h3>
+              <p class="text-muted">Ítems con stock igual o inferior al mínimo. Sugerencia: cubrir (Mínimo × 2) - Stock actual.</p>
+            </div>
+            <button class="btn btn-outline" id="btn-export-reposicion">📤 Exportar pedido</button>
+          </div>
+
+          <div class="table-wrap mt-3">
+            <table id="table-reposicion">
+              <thead>
+                <tr>
+                  <th>SKU</th>
+                  <th>Producto</th>
+                  <th>Stock Actual</th>
+                  <th>Mínimo</th>
+                  <th>Sugerencia Compra</th>
+                  <th>Costo Est.</th>
+                  <th>Proveedor / Entrega</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VISTA: PROVEEDORES -->
+      <section id="view-proveedores" class="view">
+        <div class="card">
+          <div class="toolbar">
+            <h3 style="margin-right:auto">Proveedores</h3>
+            <button class="btn btn-primary" id="btn-new-proveedor">+ Nuevo Proveedor</button>
+          </div>
+          <div class="table-wrap mt-3">
+            <table id="table-proveedores">
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Contacto</th>
+                  <th>Tiempo de entrega</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: PRODUCTO -->
+  <div class="modal-backdrop" id="modal-producto">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="modal-producto-title">Nuevo Producto</h3>
+        <button class="close-btn" onclick="closeModal('modal-producto')">✕</button>
+      </div>
+      <form id="form-producto" class="form-grid">
+        <input type="hidden" id="prod-id" />
+        <label>SKU / Código *
+          <input type="text" id="prod-sku" class="input" required placeholder="EJ: CS-001" />
+        </label>
+        <label>Nombre *
+          <input type="text" id="prod-nombre" class="input" required />
+        </label>
+        <label>Categoría *
+          <input type="text" id="prod-categoria" class="input" required placeholder="Ej: Bazar, Electrónica..." />
+        </label>
+        <label>Unidad de medida
+          <select id="prod-unidad" class="input">
+            <option value="u.">Unidad (u.)</option>
+            <option value="kg">Kilogramo (kg)</option>
+            <option value="lt">Litro (lt)</option>
+            <option value="pack">Pack</option>
+            <option value="par">Par</option>
+          </select>
+        </label>
+        <label>Costo unitario ($) *
+          <input type="number" id="prod-costo" class="input" min="0" step="0.01" required />
+        </label>
+        <label>Precio de venta ($) *
+          <input type="number" id="prod-precio" class="input" min="0" step="0.01" required />
+        </label>
+        <label>Stock mínimo *
+          <input type="number" id="prod-minimo" class="input" min="0" required />
+        </label>
+        <label>Ubicación / Depósito
+          <input type="text" id="prod-ubicacion" class="input" placeholder="Ej: Estante A2" />
+        </label>
+        <label class="full">Proveedor
+          <select id="prod-proveedor" class="input"></select>
+        </label>
+        <div class="modal-footer full">
+          <button type="button" class="btn btn-ghost" onclick="closeModal('modal-producto')">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar producto</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: MOVIMIENTO -->
+  <div class="modal-backdrop" id="modal-movimiento">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Registrar Movimiento</h3>
+        <button class="close-btn" onclick="closeModal('modal-movimiento')">✕</button>
+      </div>
+      <form id="form-movimiento" class="form-grid">
+        <label class="full">Producto *
+          <select id="mov-producto" class="input" required></select>
+        </label>
+        <label>Tipo *
+          <select id="mov-tipo" class="input" required>
+            <option value="entrada">Entrada (Compra / Producción)</option>
+            <option value="salida">Salida (Venta)</option>
+            <option value="devolucion">Devolución (+)</option>
+            <option value="ajuste">Ajuste (usar - para restar)</option>
+          </select>
+        </label>
+        <label>Cantidad *
+          <input type="number" id="mov-cantidad" class="input" step="any" required />
+        </label>
+        <label>Fecha *
+          <input type="date" id="mov-fecha" class="input" required />
+        </label>
+        <label>Usuario *
+          <input type="text" id="mov-usuario" class="input" required value="Admin" />
+        </label>
+        <label class="full">Motivo / Observación
+          <input type="text" id="mov-motivo" class="input" placeholder="Ej: Venta mostrador, Reposición proveedor..." />
+        </label>
+        <label class="checkbox-row full">
+          <input type="checkbox" id="mov-permitir-negativo" />
+          Permitir que el stock quede negativo (solo excepción)
+        </label>
+        <div class="modal-footer full">
+          <button type="button" class="btn btn-ghost" onclick="closeModal('modal-movimiento')">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Registrar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: PROVEEDOR -->
+  <div class="modal-backdrop" id="modal-proveedor">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="modal-proveedor-title">Nuevo Proveedor</h3>
+        <button class="close-btn" onclick="closeModal('modal-proveedor')">✕</button>
+      </div>
+      <form id="form-proveedor" class="form-grid">
+        <input type="hidden" id="prov-id" />
+        <label class="full">Nombre *
+          <input type="text" id="prov-nombre" class="input" required />
+        </label>
+        <label class="full">Contacto (teléfono / email / web) *
+          <input type="text" id="prov-contacto" class="input" required />
+        </label>
+        <label class="full">Tiempo de entrega estimado (días) *
+          <input type="number" id="prov-dias" class="input" min="0" required />
+        </label>
+        <div class="modal-footer full">
+          <button type="button" class="btn btn-ghost" onclick="closeModal('modal-proveedor')">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar proveedor</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="data.js"></script>
+  <script src="csv.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
