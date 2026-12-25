@@ -1,27 +1,41 @@
-let db = loadDB();
+import {
+  hoyISO,
+  fetchStockDB,
+  upsertProductoDB,
+  insertMovimientoDB,
+  upsertProveedorDB,
+  subscribeStockChanges
+} from './data.js';
 
-// Utilidades
+let db = { productos: [], movimientos: [], proveedores: [] };
+let loading = false;
+
+// Exponer en window para compatibilidad con csv.js y handlers inline del HTML
+window.db = db;
 const fmtMoney = (n) => '$' + Number(n || 0).toLocaleString('es-AR');
 
-function calcularStock(productoId) {
+export function calcularStock(productoId) {
   return db.movimientos
     .filter(m => m.productoId === productoId)
     .reduce((acc, m) => {
       if (m.tipo === 'entrada' || m.tipo === 'devolucion') return acc + Number(m.cantidad);
       if (m.tipo === 'salida') return acc - Number(m.cantidad);
-      return acc + Number(m.cantidad); // ajuste (positivo o negativo)
+      return acc + Number(m.cantidad); // ajuste (+ / -)
     }, 0);
 }
+
+export function getProveedorNombre(id) {
+  const p = db.proveedores.find(x => x.id === id);
+  return p ? p.nombre : '—';
+}
+
+window.calcularStock = calcularStock;
+window.getProveedorNombre = getProveedorNombre;
 
 function getEstado(stock, minimo) {
   if (stock <= 0) return { code: 'agotado', label: 'Agotado' };
   if (stock <= minimo) return { code: 'bajo', label: 'Stock Bajo' };
   return { code: 'ok', label: 'OK' };
-}
-
-function getProveedorNombre(id) {
-  const p = db.proveedores.find(x => x.id === id);
-  return p ? p.nombre : '—';
 }
 
 function ultimoMovimientoDias(productoId) {
@@ -39,7 +53,6 @@ function showToast(msg) {
   setTimeout(() => el.classList.remove('show'), 2800);
 }
 
-// Navegación
 function switchView(name) {
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
@@ -54,18 +67,18 @@ function switchView(name) {
   };
   document.getElementById('view-title').textContent = titles[name];
 }
+window.switchView = switchView;
 
-// Modales
 function openModal(id) { document.getElementById(id).classList.add('open'); }
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+window.openModal = openModal;
+window.closeModal = closeModal;
 
-// Renders
 function renderDashboard() {
   const mesActual = hoyISO().slice(0, 7);
   let valorTotal = 0;
   let stockBajoCount = 0;
   let sinMovCount = 0;
-
   const criticos = [];
 
   db.productos.forEach(p => {
@@ -101,8 +114,7 @@ function renderDashboard() {
     : '<tr><td colspan="4" class="text-muted">Todo el stock está en niveles óptimos.</td></tr>';
 
   const ultimos = [...db.movimientos].sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, 6);
-  const tbodyMov = document.querySelector('#table-dash-movs tbody');
-  tbodyMov.innerHTML = ultimos.map(m => {
+  document.querySelector('#table-dash-movs tbody').innerHTML = ultimos.map(m => {
     const p = db.productos.find(x => x.id === m.productoId);
     return `
       <tr>
@@ -129,17 +141,14 @@ function renderProductos() {
   const cat = document.getElementById('filter-categoria').value;
   const estFilter = document.getElementById('filter-estado').value;
 
-  const tbody = document.querySelector('#table-productos tbody');
   const filtrados = db.productos.filter(p => {
     const stock = calcularStock(p.id);
     const est = getEstado(stock, p.stockMinimo).code;
     const matchQ = p.sku.toLowerCase().includes(q) || p.nombre.toLowerCase().includes(q) || (p.ubicacion || '').toLowerCase().includes(q);
-    const matchCat = !cat || p.categoria === cat;
-    const matchEst = !estFilter || est === estFilter;
-    return matchQ && matchCat && matchEst;
+    return matchQ && (!cat || p.categoria === cat) && (!estFilter || est === estFilter);
   });
 
-  tbody.innerHTML = filtrados.map(p => {
+  document.querySelector('#table-productos tbody').innerHTML = filtrados.map(p => {
     const stock = calcularStock(p.id);
     const est = getEstado(stock, p.stockMinimo);
     return `
@@ -192,8 +201,7 @@ function renderReposicion() {
     .map(p => ({ p, stock: calcularStock(p.id) }))
     .filter(({ p, stock }) => stock <= p.stockMinimo);
 
-  const tbody = document.querySelector('#table-reposicion tbody');
-  tbody.innerHTML = items.length
+  document.querySelector('#table-reposicion tbody').innerHTML = items.length
     ? items.map(({ p, stock }) => {
         const sugerido = Math.max(1, p.stockMinimo * 2 - stock);
         const prov = db.proveedores.find(x => x.id === p.proveedorId);
@@ -224,6 +232,7 @@ function renderProveedores() {
 }
 
 function renderAll() {
+  window.db = db;
   renderDashboard();
   renderProductos();
   renderMovimientos();
@@ -231,7 +240,22 @@ function renderAll() {
   renderProveedores();
 }
 
-// Acciones de formularios
+async function refreshFromCloud(silent = false) {
+  if (loading) return;
+  loading = true;
+  try {
+    db = await fetchStockDB();
+    renderAll();
+    if (!silent) showToast('Stock sincronizado');
+  } catch (err) {
+    console.error(err);
+    showToast('Error al conectar con Supabase');
+  } finally {
+    loading = false;
+  }
+}
+window.refreshFromCloud = refreshFromCloud;
+
 function populateSelects() {
   document.getElementById('prod-proveedor').innerHTML =
     '<option value="">Sin proveedor</option>' +
@@ -257,6 +281,7 @@ function editProducto(id) {
   document.getElementById('prod-proveedor').value = p.proveedorId || '';
   openModal('modal-producto');
 }
+window.editProducto = editProducto;
 
 function openMovModal(productoId = '', tipo = 'salida', cantidad = '') {
   populateSelects();
@@ -268,6 +293,7 @@ function openMovModal(productoId = '', tipo = 'salida', cantidad = '') {
   if (cantidad) document.getElementById('mov-cantidad').value = cantidad;
   openModal('modal-movimiento');
 }
+window.openMovModal = openMovModal;
 
 function editProveedor(id) {
   const pr = db.proveedores.find(x => x.id === id);
@@ -278,6 +304,7 @@ function editProveedor(id) {
   document.getElementById('prov-dias').value = pr.diasEntrega;
   openModal('modal-proveedor');
 }
+window.editProveedor = editProveedor;
 
 // Listeners
 document.querySelectorAll('.nav-btn').forEach(btn => {
@@ -300,36 +327,31 @@ document.getElementById('btn-new-proveedor').addEventListener('click', () => {
   openModal('modal-proveedor');
 });
 
-document.getElementById('form-producto').addEventListener('submit', (e) => {
+document.getElementById('form-producto').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const id = document.getElementById('prod-id').value;
-  const obj = {
-    id: id || 'prod-' + Date.now(),
-    sku: document.getElementById('prod-sku').value.trim(),
-    nombre: document.getElementById('prod-nombre').value.trim(),
-    categoria: document.getElementById('prod-categoria').value.trim(),
-    unidad: document.getElementById('prod-unidad').value,
-    costo: Number(document.getElementById('prod-costo').value),
-    precio: Number(document.getElementById('prod-precio').value),
-    stockMinimo: Number(document.getElementById('prod-minimo').value),
-    ubicacion: document.getElementById('prod-ubicacion').value.trim(),
-    proveedorId: document.getElementById('prod-proveedor').value
-  };
-
-  if (id) {
-    const idx = db.productos.findIndex(x => x.id === id);
-    db.productos[idx] = obj;
-    showToast('Producto actualizado');
-  } else {
-    db.productos.push(obj);
-    showToast('Producto creado');
+  try {
+    const obj = {
+      id: document.getElementById('prod-id').value || '',
+      sku: document.getElementById('prod-sku').value.trim(),
+      nombre: document.getElementById('prod-nombre').value.trim(),
+      categoria: document.getElementById('prod-categoria').value.trim(),
+      unidad: document.getElementById('prod-unidad').value,
+      costo: Number(document.getElementById('prod-costo').value),
+      precio: Number(document.getElementById('prod-precio').value),
+      stockMinimo: Number(document.getElementById('prod-minimo').value),
+      ubicacion: document.getElementById('prod-ubicacion').value.trim(),
+      proveedorId: document.getElementById('prod-proveedor').value
+    };
+    await upsertProductoDB(obj);
+    closeModal('modal-producto');
+    await refreshFromCloud(true);
+    showToast('Producto guardado en Supabase');
+  } catch (err) {
+    alert('Error al guardar producto: ' + (err.message || err));
   }
-  saveDB(db);
-  closeModal('modal-producto');
-  renderAll();
 });
 
-document.getElementById('form-movimiento').addEventListener('submit', (e) => {
+document.getElementById('form-movimiento').addEventListener('submit', async (e) => {
   e.preventDefault();
   const productoId = document.getElementById('mov-producto').value;
   const tipo = document.getElementById('mov-tipo').value;
@@ -346,44 +368,40 @@ document.getElementById('form-movimiento').addEventListener('submit', (e) => {
     return;
   }
 
-  db.movimientos.push({
-    id: 'm-' + Date.now(),
-    productoId,
-    tipo,
-    cantidad: tipo === 'ajuste' ? delta : Math.abs(cantidad),
-    fecha: document.getElementById('mov-fecha').value,
-    motivo: document.getElementById('mov-motivo').value.trim(),
-    usuario: document.getElementById('mov-usuario').value.trim()
-  });
-
-  saveDB(db);
-  closeModal('modal-movimiento');
-  renderAll();
-  showToast('Movimiento registrado');
-});
-
-document.getElementById('form-proveedor').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const id = document.getElementById('prov-id').value;
-  const obj = {
-    id: id || 'prov-' + Date.now(),
-    nombre: document.getElementById('prov-nombre').value.trim(),
-    contacto: document.getElementById('prov-contacto').value.trim(),
-    diasEntrega: Number(document.getElementById('prov-dias').value)
-  };
-  if (id) {
-    const idx = db.proveedores.findIndex(x => x.id === id);
-    db.proveedores[idx] = obj;
-  } else {
-    db.proveedores.push(obj);
+  try {
+    await insertMovimientoDB({
+      productoId,
+      tipo,
+      cantidad: tipo === 'ajuste' ? delta : Math.abs(cantidad),
+      fecha: document.getElementById('mov-fecha').value,
+      motivo: document.getElementById('mov-motivo').value.trim(),
+      usuario: document.getElementById('mov-usuario').value.trim()
+    });
+    closeModal('modal-movimiento');
+    await refreshFromCloud(true);
+    showToast('Movimiento registrado en Supabase');
+  } catch (err) {
+    alert('Error al registrar movimiento: ' + (err.message || err));
   }
-  saveDB(db);
-  closeModal('modal-proveedor');
-  renderAll();
-  showToast('Proveedor guardado');
 });
 
-// Filtros y exportación
+document.getElementById('form-proveedor').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await upsertProveedorDB({
+      id: document.getElementById('prov-id').value || '',
+      nombre: document.getElementById('prov-nombre').value.trim(),
+      contacto: document.getElementById('prov-contacto').value.trim(),
+      diasEntrega: Number(document.getElementById('prov-dias').value)
+    });
+    closeModal('modal-proveedor');
+    await refreshFromCloud(true);
+    showToast('Proveedor guardado en Supabase');
+  } catch (err) {
+    alert('Error al guardar proveedor: ' + (err.message || err));
+  }
+});
+
 ['search-producto', 'filter-categoria', 'filter-estado'].forEach(id => {
   document.getElementById(id).addEventListener('input', renderProductos);
 });
@@ -398,13 +416,14 @@ document.getElementById('input-import').addEventListener('change', (e) => {
   if (e.target.files[0]) importarArchivo(e.target.files[0]);
   e.target.value = '';
 });
+
+// En nube el reset demo se desactiva para no borrar stock real por accidente
 document.getElementById('btn-reset-demo').addEventListener('click', () => {
-  if (confirm('¿Restaurar los datos de ejemplo? Se borrarán los cambios actuales.')) {
-    db = resetDemoDB();
-    renderAll();
-    showToast('Datos demo restaurados');
-  }
+  refreshFromCloud(false);
 });
 
-// Init
-renderAll();
+// Init + Realtime
+await refreshFromCloud(true);
+subscribeStockChanges(() => {
+  refreshFromCloud(true);
+});
