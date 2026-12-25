@@ -1,64 +1,161 @@
-const STORAGE_KEY = 'circular_sale_stock_v1';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-const hoyISO = () => new Date().toISOString().slice(0, 10);
-const haceDiasISO = (dias) => {
+const SUPABASE_URL = 'TU_SUPABASE_URL';
+const SUPABASE_ANON_KEY = 'TU_SUPABASE_ANON_KEY';
+
+export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+export const hoyISO = () => new Date().toISOString().slice(0, 10);
+
+export function haceDiasISO(dias) {
   const d = new Date();
   d.setDate(d.getDate() - dias);
   return d.toISOString().slice(0, 10);
-};
+}
 
-const SEED_DATA = {
-  proveedores: [
-    { id: 'prov-1', nombre: 'Distribuidora Sur', contacto: 'ventas@distsur.com | 11-4455-8899', diasEntrega: 3 },
-    { id: 'prov-2', nombre: 'Importadora Global', contacto: 'WhatsApp 11-6677-2211', diasEntrega: 7 }
-  ],
-  productos: [
-    {
-      id: 'prod-1', sku: 'CS-001', nombre: 'Termo Acero 1L',
-      categoria: 'Bazar', unidad: 'u.', costo: 12000, precio: 22500,
-      stockMinimo: 5, ubicacion: 'Estante A1', proveedorId: 'prov-1'
-    },
-    {
-      id: 'prod-2', sku: 'CS-002', nombre: 'Auriculares Bluetooth TWS',
-      categoria: 'Electrónica', unidad: 'u.', costo: 8500, precio: 17900,
-      stockMinimo: 6, ubicacion: 'Vitrina 2', proveedorId: 'prov-2'
-    },
-    {
-      id: 'prod-3', sku: 'CS-003', nombre: 'Kit Destornilladores x24',
-      categoria: 'Herramientas', unidad: 'pack', costo: 9200, precio: 18000,
-      stockMinimo: 4, ubicacion: 'Estante B3', proveedorId: 'prov-1'
-    },
-    {
-      id: 'prod-4', sku: 'CS-004', nombre: 'Gorra Negra Minimal',
-      categoria: 'Indumentaria', unidad: 'u.', costo: 4000, precio: 9500,
-      stockMinimo: 5, ubicacion: 'Caja C1', proveedorId: 'prov-1'
-    }
-  ],
-  movimientos: [
-    { id: 'm1', productoId: 'prod-1', tipo: 'entrada', cantidad: 12, fecha: haceDiasISO(15), motivo: 'Compra inicial', usuario: 'Admin' },
-    { id: 'm2', productoId: 'prod-1', tipo: 'salida', cantidad: 4, fecha: haceDiasISO(3), motivo: 'Venta local', usuario: 'Admin' },
-    { id: 'm3', productoId: 'prod-2', tipo: 'entrada', cantidad: 5, fecha: haceDiasISO(12), motivo: 'Stock inicial', usuario: 'Admin' },
-    { id: 'm4', productoId: 'prod-2', tipo: 'salida', cantidad: 3, fecha: haceDiasISO(2), motivo: 'Venta Instagram', usuario: 'Admin' },
-    { id: 'm5', productoId: 'prod-3', tipo: 'entrada', cantidad: 4, fecha: haceDiasISO(75), motivo: 'Compra mayorista', usuario: 'Admin' },
-    { id: 'm6', productoId: 'prod-4', tipo: 'entrada', cantidad: 3, fecha: haceDiasISO(10), motivo: 'Compra lote', usuario: 'Admin' },
-    { id: 'm7', productoId: 'prod-4', tipo: 'salida', cantidad: 3, fecha: haceDiasISO(1), motivo: 'Venta feria', usuario: 'Admin' }
-  ]
-};
+// Normaliza filas de Postgres (snake_case) al formato que usa la UI
+function mapProveedor(row) {
+  return {
+    id: row.id,
+    nombre: row.nombre,
+    contacto: row.contacto,
+    diasEntrega: Number(row.dias_entrega ?? 0)
+  };
+}
 
-function loadDB() {
-  const raw = localStorage.getItem(STORAGE_KEY);
-  if (!raw) {
-    saveDB(SEED_DATA);
-    return structuredClone(SEED_DATA);
+function mapProducto(row) {
+  return {
+    id: row.id,
+    sku: row.sku,
+    nombre: row.nombre,
+    categoria: row.categoria,
+    unidad: row.unidad || 'u.',
+    costo: Number(row.costo ?? 0),
+    precio: Number(row.precio ?? 0),
+    stockMinimo: Number(row.stock_minimo ?? 0),
+    ubicacion: row.ubicacion || '',
+    proveedorId: row.proveedor_id || ''
+  };
+}
+
+function mapMovimiento(row) {
+  return {
+    id: row.id,
+    productoId: row.producto_id,
+    tipo: row.tipo,
+    cantidad: Number(row.cantidad ?? 0),
+    fecha: row.fecha,
+    motivo: row.motivo || '',
+    usuario: row.usuario || 'Admin'
+  };
+}
+
+export async function fetchStockDB() {
+  const [provRes, prodRes, movRes] = await Promise.all([
+    supabase.from('proveedores').select('*').order('nombre', { ascending: true }),
+    supabase.from('productos').select('*').order('sku', { ascending: true }),
+    supabase.from('movimientos').select('*').order('fecha', { ascending: false })
+  ]);
+
+  if (provRes.error) throw provRes.error;
+  if (prodRes.error) throw prodRes.error;
+  if (movRes.error) throw movRes.error;
+
+  return {
+    proveedores: (provRes.data || []).map(mapProveedor),
+    productos: (prodRes.data || []).map(mapProducto),
+    movimientos: (movRes.data || []).map(mapMovimiento)
+  };
+}
+
+export async function upsertProductoDB(prod) {
+  const payload = {
+    sku: prod.sku,
+    nombre: prod.nombre,
+    categoria: prod.categoria,
+    unidad: prod.unidad,
+    costo: prod.costo,
+    precio: prod.precio,
+    stock_minimo: prod.stockMinimo,
+    ubicacion: prod.ubicacion || null,
+    proveedor_id: prod.proveedorId || null
+  };
+
+  if (prod.id) {
+    const { data, error } = await supabase
+      .from('productos')
+      .update(payload)
+      .eq('id', prod.id)
+      .select()
+      .single();
+    if (error) throw error;
+    return mapProducto(data);
   }
-  return JSON.parse(raw);
+
+  const { data, error } = await supabase
+    .from('productos')
+    .insert(payload)
+    .select()
+    .single();
+  if (error) throw error;
+  return mapProducto(data);
 }
 
-function saveDB(data) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+export async function insertMovimientoDB(mov) {
+  const payload = {
+    producto_id: mov.productoId,
+    tipo: mov.tipo,
+    cantidad: mov.cantidad,
+    fecha: mov.fecha,
+    motivo: mov.motivo || null,
+    usuario: mov.usuario
+  };
+
+  const { data, error } = await supabase
+    .from('movimientos')
+    .insert(payload)
+    .select()
+    .single();
+  if (error) throw error;
+  return mapMovimiento(data);
 }
 
-function resetDemoDB() {
-  saveDB(SEED_DATA);
-  return structuredClone(SEED_DATA);
+export async function upsertProveedorDB(prov) {
+  const payload = {
+    nombre: prov.nombre,
+    contacto: prov.contacto,
+    dias_entrega: prov.diasEntrega
+  };
+
+  if (prov.id) {
+    const { data, error } = await supabase
+      .from('proveedores')
+      .update(payload)
+      .eq('id', prov.id)
+      .select()
+      .single();
+    if (error) throw error;
+    return mapProveedor(data);
+  }
+
+  const { data, error } = await supabase
+    .from('proveedores')
+    .insert(payload)
+    .select()
+    .single();
+  if (error) throw error;
+  return mapProveedor(data);
+}
+
+export function subscribeStockChanges(onChange) {
+  const channel = supabase
+    .channel('circular-sale-stock')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'productos' }, onChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'movimientos' }, onChange)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'proveedores' }, onChange)
+    .subscribe();
+
+  return () => {
+    supabase.removeChannel(channel);
+  };
 }
